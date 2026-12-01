@@ -6,7 +6,7 @@ import * as jr from '../src/planning/journees.js';
 import {
   MAINTENANT_FICTIF, calendrier, EVENEMENTS_A, EVENEMENTS_B, EVENEMENTS_C,
   PLANNING_A, PLANNING_B, PLANNING_C, NOMS_FICTIFS, ADRESSE_FICTIVE, JETON_FICTIF, JETON_APPLE_FICTIF, relaisFictif,
-  DEVIS_SALON, DEVIS_CONGRES, DESIGNATIONS_FICTIVES, DEVIS_EXPO, LECTURE_DEVIS,
+  DEVIS_SALON, DEVIS_CONGRES, DESIGNATIONS_FICTIVES, DEVIS_EXPO, LECTURE_DEVIS, LIGNES_ELEC, DEVIS_ELEC,
 } from './planning-fictif.js';
 import * as calculs from '../src/calculs.js';
 import { baseDalles, baseProcesseurs } from './base.js';
@@ -2091,6 +2091,342 @@ export const PLANNING = [
       v.vrai('second appui : rien de changé', pr.preparerMurs(e3, { nom: 'X', murs: deux.murs, lien: lien2 }, opts) === e3);
       const direct = pr.prestaOuverte(pr.preparerMurs(depart, { nom: 'Presta fictive', murs: deux.murs, lien: lien2 }, opts));
       v.egal('préparation directe des deux sections : noms et lien uniques', [direct.murs.map((m) => m.nom), direct.lienDevis.murs], [['Mur LED', 'Mur LED 2'], ['Mur LED', 'Mur LED 2']]);
+    },
+  },
+  {
+    id: 'PL46',
+    titre: 'Devis Eventsoft (étape 29, lot 29a) : lignes d\'électricité lues par src/planning/devis-elec.js, catégories dans l\'ordre (transfo d\'arrivée, armoire, adaptateur ou kit, câble P17, boîtier, groupe ou Powerlock, câble de tête vers PC16), intensité de la prise P17 ou déduite des kVA en valeur libre, matériel des armoires après « Out » ou « > », boîtiers 32 A tri de l\'appli ou mono, pièges sans électricité, puissance annoncée, quantité 0 ignorée, autre matériel électrique hors du mur, transfo trop faible pour son arrivée',
+    etape: '29a',
+    async verifier(v) {
+      const de = await importerPlanning(v, '../src/planning/devis-elec.js');
+      if (!de) return;
+      const L = LIGNES_ELEC;
+      const ligne = (designation, quantite = 1, domaine = 'ÉLECTRICITÉ') => ({ ref: 'REF-FICT', designation, quantite, composant: false, domaine });
+      const lu = (designation, quantite = 1, opts) => de.lireLigneElec(ligne(designation, quantite), opts);
+      const cat = (designation, opts) => lu(designation, 1, opts)?.categorie ?? null;
+      const pick = (x, cles) => (x ? Object.fromEntries(cles.map((k) => [k, x[k]])) : x);
+
+      const T = ['categorie', 'type', 'intensiteA', 'libre', 'kva', 'intensiteDeduite', 'quantite'];
+      v.egal('transfo « 20 KVA In / Out P1732A Tetra » × 2 : 32 A tri de la prise P17', pick(lu(L.transfo, 2), T),
+        { categorie: 'transfo', type: 'tri', intensiteA: 32, libre: false, kva: 20, intensiteDeduite: false, quantite: 2 });
+      v.egal('transfo 20 kVA sans P17 : 28 A tri en valeur libre, déduite de la puissance', pick(lu(L.transfoSansP17), T),
+        { categorie: 'transfo', type: 'tri', intensiteA: 28, libre: true, kva: 20, intensiteDeduite: true, quantite: 1 });
+      v.egal('transfo mono sans P17 : kVA × 1000 / 230', pick(lu('Transformateur fictif 5 kVA mono'), ['type', 'intensiteA', 'libre']), { type: 'mono', intensiteA: 21, libre: true });
+      v.egal('« Transfo Alimentation 5v 10w » : rien (ni kVA ni P17)', lu(L.transfoUsb), null);
+
+      const A = ['categorie', 'type', 'intensiteA', 'typeAConfirmer', 'sorties32Tri', 'prises16'];
+      const armoire = (intensiteA, sorties32Tri, prises16, typeAConfirmer = false) => ({ categorie: 'armoire', type: 'tri', intensiteA, typeAConfirmer, sorties32Tri, prises16 });
+      v.egal('armoires : intensité avant les sorties, sorties P17 32 A tri et prises 16 A lues après « Out » ou « > »',
+        [L.armoire63, L.armoire32, L.armoire125, L.ar63tet, L.ar32tet, L.armoire63Soca, L.armoire32Pc1, L.armoireSansType].map((d) => pick(lu(d), A)), [
+          armoire(63, 2, 6), armoire(32, 1, 6), armoire(125, 4, 6), armoire(63, 2, 0), armoire(32, 1, 12), armoire(63, 0, 18), armoire(32, 1, null), armoire(63, null, null, true),
+        ]);
+      v.egal('armoires : sortie générale, sorties mono, 63 A tri, Socapex et champignon en rappel',
+        [L.armoire63, L.armoire125, L.armoire63Soca, L.ar63tet].map((d) => lu(d).rappels),
+        [['63T', '6 x 32 Mono'], ['125T', '3 x 32m', '2 x 63AT'], ['63T', '3 x B6 Soca419 ou Harting'], ['2 x 32tet Champignon']]);
+      v.egal('« PC1 » non lu, rien supposé', [lu(L.armoire32Pc1).nonLus, lu(L.armoire32).nonLus], [['6 PC1 ARFICT32'], []]);
+      v.egal('« Housse pour armoire » : pas une armoire (autre matériel hors du mur seulement)', [cat(L.housse), cat(L.housse, { horsMur: true })], [null, 'autre']);
+      v.egal('adaptateur P17 et « KIT 32 tétra » : rappel, jamais un câble', [cat(L.adaptateur), cat(L.kit)], ['adaptateur', 'adaptateur']);
+
+      const C = ['categorie', 'type', 'intensiteA', 'longueurM', 'epanoui'];
+      v.egal('câbles P17 : tétra, mono, « 2Câble », « > 5m », épanoui sans longueur',
+        [L.cable63, L.cable2, L.cableMono, L.cableChevron, L.cableEpanoui].map((d) => pick(lu(d), C)), [
+          { categorie: 'cable', type: 'tri', intensiteA: 63, longueurM: 20, epanoui: false },
+          { categorie: 'cable', type: 'tri', intensiteA: 32, longueurM: 20, epanoui: false },
+          { categorie: 'cable', type: 'mono', intensiteA: 32, longueurM: 5, epanoui: false },
+          { categorie: 'cable', type: 'tri', intensiteA: 32, longueurM: 5, epanoui: false },
+          { categorie: 'cable', type: 'tri', intensiteA: 63, longueurM: null, epanoui: true },
+        ]);
+      const B = ['categorie', 'type', 'prises'];
+      v.egal('boîtiers : 32 A tri de l\'appli (prises lues), 32 A mono (« 32Mono », « 32m », « Alimentation 32A mono »)',
+        [L.boitierTri, L.boitierTri4, L.boitierMono, L.boitierMonoColle, L.alimMono].map((d) => pick(lu(d), B)), [
+          { categorie: 'boitier', type: 'tri', prises: 6 }, { categorie: 'boitier', type: 'tri', prises: 4 }, { categorie: 'boitier', type: 'mono', prises: 6 },
+          { categorie: 'boitier', type: 'mono', prises: 6 }, { categorie: 'boitier', type: 'mono', prises: null },
+        ]);
+      v.egal('pièges : boîtiers de presse, wifi, Speakon, ceinture, 32 canaux, câble de terre, câbles Powercon et SHUKO, amplificateur : rien', L.pieges.map((d) => cat(d)), L.pieges.map(() => null));
+      v.egal('câble de tête vers PC16 × 16', pick(lu(L.cableTete, 16), ['categorie', 'longueurM', 'quantite']), { categorie: 'cableTete', longueurM: 10, quantite: 16 });
+      const G = ['categorie', 'type', 'intensiteA', 'libre', 'kva', 'intensiteDeduite'];
+      v.egal('groupe électrogène en kVA et Powerlock en ampères : arrivée en valeur libre ; sans valeur : intensité inconnue',
+        [L.groupe, L.powerlock, 'Groupe électrogène fictif'].map((d) => pick(lu(d), G)), [
+          { categorie: 'groupe', type: 'tri', intensiteA: 144, libre: true, kva: 100, intensiteDeduite: true },
+          { categorie: 'groupe', type: 'tri', intensiteA: 400, libre: true, kva: null, intensiteDeduite: false },
+          { categorie: 'groupe', type: 'tri', intensiteA: null, libre: false, kva: null, intensiteDeduite: false },
+        ]);
+      v.egal('puissance annoncée : « [Consommation : 18kw] », kVA compté comme kW, W ; « Amplificateur de puissance 4x250W » : rien',
+        ['[Consommation : 18kw]', 'Puissance totale : 2,5 kVA', 'Conso 800 W', L.pieges[8], 'Ecran 18kw'].map((t) => de.puissanceAnnoncee(t)), [18000, 2500, 800, null, null]);
+      v.egal('quantité 0 ignorée ; quantité illisible : 1, à vérifier', [lu(L.transfo, 0), pick(lu(L.transfo, null), ['quantite', 'quantiteAVerifier']), pick(lu(L.transfo, 2), ['quantite', 'quantiteAVerifier'])],
+        [null, { quantite: 1, quantiteAVerifier: true }, { quantite: 2, quantiteAVerifier: false }]);
+      v.egal('autre matériel électrique : hors du mur et du domaine électricité seulement', [cat(L.socapex), cat(L.socapex, { horsMur: true }),
+        de.lireLigneElec(ligne(L.socapex, 1, 'SON'), { horsMur: true })], [null, 'autre', null]);
+      v.egal('désignation neutre : référence lue', de.lireLigneElec({ ref: 'Armoire 32AT', designation: 'Matériel fictif', quantite: 1, composant: false, domaine: 'AUTRE' })?.categorie, 'armoire');
+      v.egal('transfo trop faible pour son arrivée (tri : kVA ÷ 3 contre U × I × marge) ; 20 kVA sur 32 A tri : rien', [
+        de.alerteTransfo({ type: 'tri', intensiteA: 32, kva: 10 }, { tensionV: 220, marge: 0.8 }), de.alerteTransfo({ type: 'tri', intensiteA: 32, kva: 20 }, { tensionV: 220, marge: 0.8 }),
+        de.alerteTransfo({ type: 'mono', intensiteA: 32, kva: 5 }, { tensionV: 220, marge: 0.8 }), de.alerteTransfo({ type: 'tri', intensiteA: 32, kva: null }, { tensionV: 220, marge: 0.8 }),
+      ], ['Le transfo de 10 kVA donne 3333 VA par phase, moins que les 5632 W utiles de l\'arrivée 32 A tri.', null,
+        'Le transfo de 5 kVA donne 5000 VA, moins que les 5632 W utiles de l\'arrivée 32 A mono.', null]);
+    },
+  },
+  {
+    id: 'PL47',
+    titre: 'Devis Eventsoft (étape 29, lot 29a) : électricité réglée par « Préparer les murs » (mursDuDevis) : arrivées de la section du mur dans form-elec (arrivée 1, autresArrivees, branchement boîtier à confirmer derrière un transfo 32 A tri, armoire pour une armoire du devis), matériel de son armoire et de ses boîtiers 32 A tri dans form-distribution, jamais celui de la distribution générale ; devisElec neutre pour tout mur ; arrivées non lues, câble P17 seul, transfos et armoire, multiplicateur ; lignes qui nomment le mur ailleurs et ligne utile des sorties P17 ; champ elec',
+    etape: '29a',
+    async verifier(v, contexte) {
+      const dv = await importerPlanning(v, '../src/planning/devis.js');
+      const ea = await importerPlanning(v, '../src/ecran-arrivees.js');
+      if (!dv || !ea) return;
+      const base = baseDevis(contexte);
+      const L = LIGNES_ELEC;
+      const ligne = (ref, designation, quantite) => ({ ref, designation, quantite, composant: false });
+      const dalles = (n = '16.0') => ligne('URMIII04', DESIGNATIONS_FICTIVES.urm48, n);
+      const mdd = (sections) => dv.mursDuDevis({ ...DEVIS_CONGRES, sections }, base, {});
+      // Comparaison sans ordre des clés ; champs JSON lus.
+      const trie = (x) => JSON.parse(JSON.stringify(x, (k, val) => (val && typeof val === 'object' && !Array.isArray(val)
+        ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => a.localeCompare(b))) : val)));
+      const lus = (f) => trie(f && { ...f, ...(f.devisElec ? { devisElec: JSON.parse(f.devisElec) } : {}), ...(f.autresArrivees ? { autresArrivees: JSON.parse(f.autresArrivees) } : {}) });
+      const formes = (m, i = 0) => [lus(m.murs[i].formulaires['form-elec']), trie(m.murs[i].formulaires['form-distribution'] ?? null)];
+      const arrivee = (intensiteA, branchement, origine, kva, aConfirmer, type = 'tri') => ({ type, intensiteA, branchement, origine, kva, aConfirmer });
+      // Lot 29b (choix accordé) : devisElec garde le nom proposé du mur, pour retrouver sa section dans la garde des devis.
+      const neutre = (arrivees, { puissanceW = null, materiel = false, murs = 1, nom, ...extra } = {}) => ({ v: 1, nom, arrivees, puissanceW, materiel, murs, ...extra });
+      const saisie = (id, extra = {}) => ({ id, type: 'tri', intensite: '32', libre: '', branchement: 'boitier', distance: '', prises16: '', sortiesP17: '', ...extra });
+      const SANS = 'Arrivées non lues dans le devis : demande-les au chef de projet.';
+      const BRANCHEMENT = 'Branchement à confirmer.';
+
+      const m = dv.mursDuDevis(DEVIS_ELEC, base, {});
+      const a32 = arrivee(32, 'boitier', 'transfo', 20, true);
+      v.egal('cas du 01/12 fictif : 2 arrivées 32 A tri, branchement boîtier à confirmer, rien dans form-distribution', formes(m), [trie({
+        typeArrivee: 'tri', arriveeA: '32', branchement1: 'boitier', autresArrivees: [saisie('arr-2')], devisElec: neutre([a32, a32], { nom: 'ECRAN FICTIF' }),
+      }), null]);
+      v.egal('saisie d\'une arrivée ajoutée : mêmes champs que nouvelleSaisieArrivee', Object.keys(JSON.parse(m.murs[0].formulaires['form-elec'].autresArrivees)[0]).sort(),
+        Object.keys(ea.nouvelleSaisieArrivee('x')).sort());
+      const e = m.elec.sections[0];
+      v.egal('elec : section du mur, arrivées, rappel du branchement, ligne utile des sorties P17', trie([e.titre, e.murs, e.arrivees, e.puissanceW, e.rappels, e.alertes, e.phrase]), trie([
+        'ECRAN FICTIF L=4m H=2m', ['ECRAN FICTIF'], [a32, a32], null, [BRANCHEMENT], [],
+        { texte: 'Le devis prévoit 5 sorties P17 32 A tri sur ses armoires (2 armoires 63 A tri, 1 armoire 32 A tri) pour les 2 arrivées du mur.', alerte: false },
+      ]));
+      v.egal('distribution générale : lignes lues des autres sections (« PAR LED » compris), rien de réglé', m.elec.generale.lignes.map((l) => [l.categorie, l.quantite]), [
+        ['armoire', 2], ['armoire', 2], ['adaptateur', 2], ['armoire', 1], ['autre', 4], ['cable', 4], ['cable', 3], ['cable', 5], ['boitier', 8], ['cableTete', 1], ['cable', 2]]);
+      v.egal('ligne qui nomme le mur ailleurs : rappel seulement, jamais une arrivée', [m.elec.ailleurs.lignes.map((l) => [l.categorie, l.designation]), m.elec.ailleurs.repartir],
+        [[['cable', 'Câble P17 32A Tétra - 10m pour mur LED fictif']], false]);
+      v.vrai('elec sans formulaires (déjà écrits dans les murs)', !('formulaires' in e));
+
+      const sans = mdd([{ titre: '[Consommation : 18kw]', lignes: [dalles(), ligne('ALIM-FICT', L.cableTete, '16.0')] }]);
+      v.egal('section sans arrivée : devisElec seul (liste vide, puissance annoncée), défaut d\'Élec gardé', [Object.keys(sans.murs[0].formulaires['form-elec']), formes(sans)],
+        [['devisElec'], [trie({ devisElec: neutre([], { puissanceW: 18000, nom: 'Mur LED' }) }), null]]);
+      v.egal('section sans arrivée : rappel de la réponse 4, câbles de tête, puissance', [sans.elec.sections[0].rappels, sans.elec.sections[0].puissanceW, sans.elec.sections[0].phrase],
+        [[SANS, '16 câbles d\'alimentation 10 m vers PC16.'], 18000, null]);
+
+      const arm = mdd([{ titre: 'ECRAN ARMOIRE L=4m H=2m', lignes: [dalles(), ligne('AR32-FICT', L.ar32tet, '2.0')] }]);
+      const aArm = arrivee(32, 'armoire', 'armoire', null, false);
+      v.egal('armoires du devis dans la section : arrivées en armoire, leur matériel dans form-distribution et dans chaque saisie', formes(arm), [trie({
+        typeArrivee: 'tri', arriveeA: '32', branchement1: 'armoire', autresArrivees: [saisie('arr-2', { branchement: 'armoire', prises16: '12', sortiesP17: '1' })],
+        devisElec: neutre([aArm, aArm], { materiel: true, nom: 'ECRAN ARMOIRE' }),
+      }), trie({ choixDistribution: 'materiel', prises16: '12', sortiesP17: '1' })]);
+      v.egal('saisie lue par versArrivee comme une arrivée en armoire avec son matériel',
+        trie(ea.versArrivee(JSON.parse(arm.murs[0].formulaires['form-elec'].autresArrivees)[0])),
+        trie({ id: 'arr-2', type: 'tri', intensiteA: 32, branchement: 'armoire', distanceM: null, materiel: { prises16: 12, sortiesP17: 1 } }));
+      v.egal('armoire du devis : matériel supposé libre en rappel', arm.elec.sections[0].rappels, ['Matériel de l\'armoire lu dans le devis, toutes ses prises supposées libres.']);
+
+      const cab = mdd([{ titre: 'ECRAN CABLE L=4m H=2m', lignes: [dalles(), ligne('63T-FICT', L.cable63, '2.0'), ligne('32T-FICT', L.cable32, '1.0')] }]);
+      v.egal('câbles P17 seuls : une arrivée du câble le plus fort, à confirmer, en armoire hors 32 A tri', [formes(cab), cab.elec.sections[0].rappels], [[trie({
+        typeArrivee: 'tri', arriveeA: '63', branchement1: 'armoire', devisElec: neutre([arrivee(63, 'armoire', 'cable', null, true)], { nom: 'ECRAN CABLE' }),
+      }), null], ['Arrivée déduite d\'un câble P17, à confirmer.', BRANCHEMENT]]);
+
+      const mixte = mdd([{ titre: 'ECRAN MIXTE L=4m H=2m', lignes: [dalles(), ligne('TRF-FICT', L.transfo, '1.0'), ligne('AR63-FICT', L.armoire63, '1.0')] }]);
+      v.egal('transfo et armoire dans la section : arrivée du transfo, armoire en rappel, son matériel non écrit', [formes(mixte), mixte.elec.sections[0].rappels], [[trie({
+        typeArrivee: 'tri', arriveeA: '32', branchement1: 'boitier', devisElec: neutre([a32], { nom: 'ECRAN MIXTE' }),
+      }), null], [BRANCHEMENT, 'Armoire 63 A tri de la section : rappel seulement, les arrivées viennent des transfos.']]);
+
+      const multi = mdd([
+        { titre: '4x Totem fictif L=1m x Ht=2m', lignes: [dalles('8.0'), ligne('TRF-FICT', L.transfo, '8.0')] },
+        { titre: '2x Colonne fictive L=1m x Ht=2m', lignes: [dalles('4.0'), ligne('TRF-FICT', L.transfo, '3.0')] },
+        { titre: 'ECLAIRAGE', lignes: [ligne('C32-FICT', 'Câble P17 32A Tétra - 10m pour mur LED fictif', '1.0')] },
+      ]);
+      v.egal('multiplicateur : 8 transfos pour 4 totems, 2 chacun', [0, 3].map((i) => formes(multi, i)), [1, 4].map((k) => [trie({
+        typeArrivee: 'tri', arriveeA: '32', branchement1: 'boitier', autresArrivees: [saisie('arr-2')], devisElec: neutre([a32, a32], { murs: 4, nom: `Totem fictif ${k}` }),
+      }), null]));
+      v.egal('multiplicateur non divisible : rien de réglé, à répartir dans Élec', [formes(multi, 4), formes(multi, 5), multi.elec.sections[1].rappels], [
+        [trie({ devisElec: neutre([], { murs: 2, repartir: 3, nom: 'Colonne fictive 1' }) }), null], [trie({ devisElec: neutre([], { murs: 2, repartir: 3, nom: 'Colonne fictive 2' }) }), null],
+        ['3 arrivées pour 2 murs : à répartir dans Élec.']]);
+      v.egal('plusieurs sections de mur : ligne qui nomme le mur ailleurs à répartir', [multi.elec.ailleurs.lignes.length, multi.elec.ailleurs.repartir], [1, true]);
+
+      const boit = mdd([{ titre: 'ECRAN BOITIERS L=4m H=2m', lignes: [dalles(), ligne('TRF-FICT', L.transfo10, '1.0'), ligne('B32T-FICT', L.boitierTri, '2.0'), ligne('B32M-FICT', L.boitierMono, '2.0')] }]);
+      v.egal('boîtiers 32 A tri de la section dans form-distribution ; transfo trop faible en alerte ; boîtiers mono en rappel', [formes(boit)[1], lus(boit.murs[0].formulaires['form-elec']).devisElec.materiel,
+        boit.elec.sections[0].alertes, boit.elec.sections[0].rappels], [trie({ choixDistribution: 'materiel', boitiers: '2', prisesParBoitier: '6' }), true,
+        ['Le transfo de 10 kVA donne 3333 VA par phase, moins que les 5632 W utiles de l\'arrivée 32 A tri.'],
+        [BRANCHEMENT, '2 boîtiers 32 A mono : pas un boîtier 32 A tri de l\'appli.']]);
+      const libre = mdd([{ titre: 'ECRAN LIBRE L=4m H=2m', lignes: [dalles(), ligne('TRF-FICT', L.transfoSansP17, '1.0'), ligne('B32T-FICT', L.boitierTri4, '1.0')] }]);
+      v.egal('transfo sans P17 : valeur libre en armoire ; boîtier à 4 prises : nombre seul', [formes(libre), libre.elec.sections[0].rappels], [[trie({
+        typeArrivee: 'tri', arriveeA: 'libre', arriveeLibre: '28', branchement1: 'armoire', devisElec: neutre([arrivee(28, 'armoire', 'transfo', 20, true)], { materiel: true, nom: 'ECRAN LIBRE' }),
+      }), trie({ choixDistribution: 'materiel', boitiers: '1' })], ['Transfo 20 kVA : intensité déduite de la puissance (28 A tri), à confirmer.', BRANCHEMENT,
+        '4 prises par boîtier : l\'appli connaît 6 ou 3.']]);
+
+      const court = mdd([{ titre: 'ECRAN COURT L=4m H=2m', lignes: [dalles(), ligne('TRF-FICT', L.transfo, '4.0')] },
+        { titre: 'Distribution fictive', lignes: [ligne('AR63-FICT', L.armoire63, '1.0')] }]);
+      v.egal('moins de sorties P17 32 A tri que d\'arrivées : en alerte', court.elec.sections[0].phrase,
+        { texte: 'Le devis prévoit 2 sorties P17 32 A tri sur ses armoires (1 armoire 63 A tri) pour les 4 arrivées du mur.', alerte: true });
+      v.egal('devis sans électricité : devisElec neutre, aucune ligne ailleurs', [lus(mdd(DEVIS_CONGRES.sections).murs[0].formulaires['form-elec']), mdd(DEVIS_CONGRES.sections).elec.generale.lignes],
+        [trie({ devisElec: neutre([], { murs: 2, nom: 'ECRANS LATERAUX 1' }) }), []]);
+      v.egal('nom gardé dans devisElec : celui de chaque mur proposé, noms uniques dans la presta compris', [m, multi, mdd(DEVIS_CONGRES.sections)].flatMap((x) => x.murs.map((y) => JSON.parse(y.formulaires['form-elec'].devisElec).nom === y.nom)).every(Boolean), true);
+    },
+  },
+  {
+    id: 'PL48',
+    titre: 'Devis Eventsoft (étape 29, lots 29a et 29b) : l\'export d\'une presta préparée depuis un devis avec de l\'électricité garde devisElec (avec le nom proposé du mur, lot 29b) mais aucun titre, aucune désignation ni référence électrique du devis',
+    etape: '29a',
+    async verifier(v, contexte) {
+      const dv = await importerPlanning(v, '../src/planning/devis.js');
+      const pr = await importerPlanning(v, '../src/prestas.js');
+      if (!dv || !pr) return;
+      const m = dv.mursDuDevis(DEVIS_ELEC, baseDevis(contexte), {});
+      const opts = { maintenant: new Date(Date.UTC(2026, 10, 30, 9)) };
+      const etat = pr.preparerMurs(pr.migrer({}, opts), { nom: 'Presta fictive', murs: m.murs, lien: { boite: 'boite-a', idEventsoft: DEVIS_ELEC.idEventsoft, empreinte: 'e' } }, opts);
+      const texte = JSON.stringify(pr.exporterPresta(etat, pr.prestaOuverte(etat).id, { fiches: [], parcs: [], sources: {} }, opts).donnees);
+      v.vrai('devisElec exporté avec le mur', texte.includes('devisElec') && texte.includes('transfo'));
+      // Lot 29b (choix accordé) : le nom proposé du mur, déjà exporté comme nom du mur, est gardé dans devisElec.
+      const champs = [];
+      const chercher = (x) => {
+        if (Array.isArray(x)) x.forEach(chercher);
+        else if (x && typeof x === 'object') for (const [k, val] of Object.entries(x)) (k === 'devisElec' && typeof val === 'string' ? champs.push(JSON.parse(val)) : chercher(val));
+      };
+      chercher(JSON.parse(texte));
+      v.egal('nom proposé du mur dans devisElec exporté, comme le nom du mur', [champs.map((d) => d.nom), texte.includes('"nom":"ECRAN FICTIF"')], [['ECRAN FICTIF'], true]);
+      const textes = DEVIS_ELEC.sections.flatMap((s) => [s.titre, ...s.lignes.map((l) => l.designation), ...s.lignes.map((l) => l.ref).filter((r) => r.endsWith('-FICT'))]);
+      v.egal('aucun titre, aucune désignation ni référence électrique du devis dans l\'export', textes.filter((t) => texte.includes(t)), []);
+    },
+  },
+  {
+    id: 'PL49',
+    titre: 'Devis Eventsoft (correctif v68) : une résolution en pixels dans un titre de section (« 384 x 384 pixels », « 3072(px) x 1536(px) », « 1920x1080 px ») n\'est jamais un multiplicateur et sort du nom du mur ; un titre fait seulement d\'une résolution est neutre : 1 mur « Mur LED » sans forme',
+    etape: '25',
+    async verifier(v, contexte) {
+      const dv = await importerPlanning(v, '../src/planning/devis.js');
+      if (!dv) return;
+      const base = baseDevis(contexte);
+      const t = (largeurM, hauteurM, multiplicateur = 1) => ({ largeurM, hauteurM, multiplicateur });
+      v.egal('résolution jamais lue comme multiplicateur', ['Resolution : 384 x 384 pixels', 'Résolution 3072(px) x 1536(px)', 'Ecran 384 x 384 px L=2m H=2m',
+        'Ecran 1920x1080 px (x2)', 'Ecran 1920 x 1080px 3 x 2m'].map(dv.lireTitre), [t(null, null), t(null, null), t(2, 2), t(null, null, 2), t(3, 2)]);
+      v.egal('autres multiplicateurs inchangés', ['Mur 2 x 3 moteurs', 'Ecran x 2', '4x Totem Led L=2m x Ht=4m'].map(dv.lireTitre), [t(null, null, 3), t(null, null, 2), t(2, 4, 4)]);
+      v.egal('titre fait seulement d\'une résolution : neutre', ['Resolution : 384 x 384 pixels', 'Résolution 3072(px) x 1536(px)', 'RESOLUTION 1920x1080', '1920 x 1080 px',
+        'Ecran 384 x 384 px', 'Résolution écran'].map(dv.titreNeutre), [true, true, true, true, false, false]);
+      const ligne = (ref, designation, quantite) => ({ ref, designation, quantite, composant: false });
+      const sec = (titre, quantite = '4.0') => ({ titre, lignes: [ligne('URMIII04', DESIGNATIONS_FICTIVES.urm48, quantite)] });
+      const noms = (titre, quantite) => {
+        const c = dv.configurationProposee(dv.classerDevis([sec(titre, quantite)], base)[0], base);
+        return [...c.murs, ...c.mursSansForme].map((x) => x.nom);
+      };
+      v.egal('noms des murs sans la résolution', [noms('Resolution : 384 x 384 pixels'), noms('Ecran 384 x 384 px L=2m H=2m', '16.0'), noms('Ecran 1920 x 1080 pixels (x2)', '8.0')],
+        [['Mur LED'], ['Ecran'], ['Ecran 1', 'Ecran 2']]);
+      const m = dv.mursDuDevis({ ...DEVIS_CONGRES, sections: [sec('Resolution : 384 x 384 pixels')] }, base, {});
+      v.egal('presta : un seul mur « Mur LED », forme à choisir', [m.murs.length, m.resume, m.alertes],
+        [1, ['Mur LED : forme à choisir'], ['Resolution : 384 x 384 pixels : Titre de section qui ne nomme pas un mur : 4 dalles, forme à choisir.']]);
+    },
+  },
+  {
+    id: 'PL50',
+    titre: 'Devis Eventsoft (étape 29, lot 29b) : textes de l\'électricité lue dans le devis : arrivées en texte, une ligne par section de mur pour la carte du planning (lignesElec : arrivées et branchement à confirmer, phrase de la réponse 4 en alerte, à répartir, puissance annoncée, transfo trop faible, mur déjà préparé), distribution générale en rappel (matériel, ligne utile, lignes qui nomment le mur ailleurs) ; champ devisElec lu, arrivées modifiées depuis le devis, carte « Lu dans le devis » d\'Élec (puissance annoncée comparée au calcul, plusieurs murs, boîtier refusé, détail absent de cet appareil)',
+    etape: '29b',
+    async verifier(v, contexte) {
+      const dv = await importerPlanning(v, '../src/planning/devis.js');
+      const de = await importerPlanning(v, '../src/planning/devis-elec.js');
+      if (!dv || !de) return;
+      v.vrai('lignesElec, texteArrivees, lignesGenerale, lireDevisElec, arriveesModifiees, carteElec exportées',
+        [dv.lignesElec, de.texteArrivees, de.lignesGenerale, de.lireDevisElec, de.arriveesModifiees, de.carteElec].every((f) => typeof f === 'function'));
+      if (!dv.lignesElec || !de.carteElec) return;
+      const base = baseDevis(contexte);
+      const L = LIGNES_ELEC;
+      const ligne = (ref, designation, quantite) => ({ ref, designation, quantite, composant: false });
+      const dalles = (n = '16.0') => ligne('URMIII04', DESIGNATIONS_FICTIVES.urm48, n);
+      const mdd = (sections) => dv.mursDuDevis({ ...DEVIS_CONGRES, sections }, base, {});
+      const a = (intensiteA, origine, kva = null, branchement = 'boitier', type = 'tri') => ({ type, intensiteA, branchement, origine, kva, aConfirmer: origine !== 'armoire' });
+      const SANS = 'Arrivées non lues dans le devis : demande-les au chef de projet.';
+      const GENERALE = 'Distribution générale du devis (partagée avec les autres métiers, rien de réglé)';
+
+      v.egal('arrivées en texte', [[a(32, 'transfo', 20), a(32, 'transfo', 20)], [a(32, 'armoire', null, 'armoire')], [a(63, 'cable', null, 'armoire')],
+        [a(32, 'transfo', 20), a(63, 'transfo', 40, 'armoire'), a(125, 'groupe', null, 'armoire')]].map(de.texteArrivees), [
+        '2 arrivées 32 A tri (transfos 20 kVA)', '1 arrivée 32 A tri (armoire du devis)', '1 arrivée 63 A tri (déduite d\'un câble P17)',
+        '1 arrivée 32 A tri (transfo 20 kVA) + 1 arrivée 63 A tri (transfo 40 kVA) + 1 arrivée 125 A tri (groupe ou Powerlock)']);
+
+      const m = dv.mursDuDevis(DEVIS_ELEC, base, {});
+      const l = dv.lignesElec(m.elec);
+      v.egal('carte du planning, cas du 01/12 fictif : une ligne par section de mur', l.sections, [
+        { texte: 'ECRAN FICTIF L=4m H=2m : 2 arrivées 32 A tri (transfos 20 kVA), branchement à confirmer.', alerte: false }]);
+      v.egal('distribution générale en rappel : matériel, ligne utile, ligne qui nomme le mur ailleurs', [l.generale?.titre, l.generale?.lignes], [GENERALE, [
+        { texte: '2 armoires 63 A tri (2 sorties P17 32 A tri, 6 prises 16 A chacune).', alerte: false },
+        { texte: '2 armoires 63 A tri (18 prises 16 A chacune).', alerte: false },
+        { texte: '1 armoire 32 A tri (1 sortie P17 32 A tri).', alerte: false },
+        { texte: '8 boîtiers 32 A mono (6 prises 16 A).', alerte: false },
+        { texte: '4 câbles P17 63 A tri (4 × 20 m).', alerte: false },
+        { texte: '3 câbles P17 32 A tri (3 × 20 m).', alerte: false },
+        { texte: '5 câbles P17 32 A mono (5 × 5 m).', alerte: false },
+        { texte: '2 câbles P17 16 A mono (2 × 5 m).', alerte: false },
+        { texte: '2 adaptateurs ou kits P17.', alerte: false },
+        { texte: '1 câble d\'alimentation vers PC16.', alerte: false },
+        { texte: 'Autre : Multipaire SOCAPEX fictive 6 circuits - 10 m (4).', alerte: false },
+        { texte: 'Le devis prévoit 5 sorties P17 32 A tri sur ses armoires (2 armoires 63 A tri, 1 armoire 32 A tri) pour les 2 arrivées du mur.', alerte: false },
+        { texte: 'Pour le mur, ailleurs dans le devis : 1 × Câble P17 32A Tétra - 10m pour mur LED fictif (ECLAIRAGE).', alerte: false }]]);
+      v.egal('mur déjà préparé : « vérifie Élec »', dv.lignesElec(m.elec, { prepares: ['ECRAN FICTIF'] }).sections[0].texte,
+        'ECRAN FICTIF L=4m H=2m : 2 arrivées 32 A tri (transfos 20 kVA), branchement à confirmer ; mur déjà préparé, vérifie Élec.');
+
+      const sans = mdd([{ titre: 'ECRAN SANS L=4m H=2m [Consommation : 18kw]', lignes: [dalles()] }]);
+      v.egal('section sans arrivée : phrase de la réponse 4 en alerte, puissance annoncée ; pas de distribution générale', [dv.lignesElec(sans.elec).sections, dv.lignesElec(sans.elec).generale], [[
+        { texte: `ECRAN SANS L=4m H=2m [Consommation : 18kw] : ${SANS}`, alerte: true },
+        { texte: 'ECRAN SANS L=4m H=2m [Consommation : 18kw] : puissance annoncée de 18 kW.', alerte: false }], null]);
+      const faible = mdd([{ titre: 'ECRAN FAIBLE L=4m H=2m', lignes: [dalles(), ligne('TRF-FICT', L.transfo10, '1.0')] }]);
+      v.egal('transfo trop faible : en alerte', dv.lignesElec(faible.elec).sections, [
+        { texte: 'ECRAN FAIBLE L=4m H=2m : 1 arrivée 32 A tri (transfo 10 kVA), branchement à confirmer.', alerte: false },
+        { texte: 'ECRAN FAIBLE L=4m H=2m : Le transfo de 10 kVA donne 3333 VA par phase, moins que les 5632 W utiles de l\'arrivée 32 A tri.', alerte: true }]);
+      const multi = mdd([
+        { titre: '4x Totem fictif L=1m x Ht=2m', lignes: [dalles('8.0'), ligne('TRF-FICT', L.transfo, '8.0')] },
+        { titre: '2x Colonne fictive L=1m x Ht=2m', lignes: [dalles('4.0'), ligne('TRF-FICT', L.transfo, '3.0')] },
+        { titre: 'ECLAIRAGE', lignes: [ligne('C32-FICT', 'Câble P17 32A Tétra - 10m pour mur LED fictif', '1.0')] },
+      ]);
+      const lm = dv.lignesElec(multi.elec, { prepares: ['Totem fictif 1', 'Totem fictif 2', 'Totem fictif 3', 'Totem fictif 4'] });
+      v.egal('plusieurs murs par section : par mur, à répartir en alerte, murs déjà préparés', [lm.sections, lm.generale.lignes], [[
+        { texte: '4x Totem fictif L=1m x Ht=2m : 8 arrivées 32 A tri (transfos 20 kVA), 2 par mur, branchement à confirmer ; murs déjà préparés, vérifie Élec.', alerte: false },
+        { texte: '2x Colonne fictive L=1m x Ht=2m : 3 arrivées pour 2 murs : à répartir dans Élec.', alerte: true }], [
+        { texte: 'Pour le mur, ailleurs dans le devis : 1 × Câble P17 32A Tétra - 10m pour mur LED fictif (ECLAIRAGE), à répartir entre les murs.', alerte: false }]]);
+      const court = mdd([{ titre: 'ECRAN COURT L=4m H=2m', lignes: [dalles(), ligne('TRF-FICT', L.transfo, '4.0')] },
+        { titre: 'Distribution fictive [Consommation : 30 kW]', lignes: [ligne('AR63-FICT', L.armoire63, '1.0')] }]);
+      v.egal('moins de sorties que d\'arrivées : ligne utile en alerte ; puissance annoncée générale', dv.lignesElec(court.elec).generale.lignes, [
+        { texte: '1 armoire 63 A tri (2 sorties P17 32 A tri, 6 prises 16 A).', alerte: false },
+        { texte: 'Puissance annoncée : 30 kW.', alerte: false },
+        { texte: 'Le devis prévoit 2 sorties P17 32 A tri sur ses armoires (1 armoire 63 A tri) pour les 4 arrivées du mur.', alerte: true }]);
+
+      const champ = m.murs[0].formulaires['form-elec'].devisElec;
+      v.egal('champ devisElec lu ; vide, illisible ou d\'une autre version : null', [de.lireDevisElec(champ)?.nom, ...['', 'x', '{"v":2,"arrivees":[]}', '{"v":1}'].map(de.lireDevisElec)],
+        ['ECRAN FICTIF', null, null, null, null]);
+      const lu = de.lireDevisElec(champ);
+      const act = (intensiteA, branchement, type = 'tri') => ({ type, intensiteA, branchement });
+      v.egal('arrivées modifiées depuis le devis : nombre, type, intensité, branchement (pas la distance ni le matériel)', [
+        [act(32, 'boitier'), act(32, 'boitier')], [act(32, 'boitier')], [act(32, 'boitier'), act(32, 'armoire')], [act(32, 'boitier'), act(63, 'boitier')],
+        [act(32, 'boitier'), act(32, 'boitier', 'mono')], [{ ...act(32, 'boitier'), distanceM: 30, materiel: { prises16: 3 } }, act(32, 'boitier')]].map((x) => de.arriveesModifiees(lu, x)),
+        [false, true, true, true, true, false]);
+      v.egal('devis sans arrivée réglée : rien à comparer', de.arriveesModifiees(de.lireDevisElec(sans.murs[0].formulaires['form-elec'].devisElec), [act(32, 'armoire')]), false);
+
+      const memes = [act(32, 'boitier'), act(32, 'boitier')];
+      const neutre = (extra = {}) => ({ ...lu, ...extra });
+      v.egal('carte d\'Élec sans garde : valeurs neutres, détail absent de cet appareil', de.carteElec(lu, { actuelles: memes, pMaxW: 5000 }), { lignes: [
+        { texte: 'Arrivées lues : 2 arrivées 32 A tri (transfos 20 kVA).', genre: null }, { texte: 'Branchement à confirmer.', genre: null },
+        { texte: 'Détail du devis absent de cet appareil.', genre: 'aide' }], generale: [] });
+      const puissance = (extra, opts) => de.carteElec(neutre(extra), { actuelles: memes, ...opts }).lignes.filter((x) => x.texte.startsWith('Le devis annonce'));
+      v.egal('puissance annoncée comparée au calcul : en alerte quand le devis prévoit moins, moyenne de la fiche citée ; plusieurs murs ; sans calcul', [
+        puissance({ puissanceW: 18000 }, { pMaxW: 21100, moyenneW: 7000 }), puissance({ puissanceW: 25000 }, { pMaxW: 21100 }),
+        puissance({ puissanceW: 50000, murs: 4 }, { pMaxW: 21100 }), puissance({ puissanceW: 18000 }, { pMaxW: null })], [
+        [{ texte: 'Le devis annonce 18 kW ; le mur demande 21,1 kW en P max (calcul de l\'appli). Le devis compte peut-être une consommation moyenne (la fiche donne 7 kW en moyenne).', genre: 'alerte' }],
+        [{ texte: 'Le devis annonce 25 kW ; le mur demande 21,1 kW en P max (calcul de l\'appli).', genre: null }],
+        [{ texte: 'Le devis annonce 50 kW pour 4 murs ; 4 murs comme celui-ci demandent 84,4 kW en P max (calcul de l\'appli, murs supposés identiques). Le devis compte peut-être une consommation moyenne.', genre: 'alerte' }],
+        [{ texte: 'Le devis annonce 18 kW.', genre: null }]]);
+      v.egal('arrivées modifiées depuis le devis et boîtier refusé', de.carteElec(lu, { actuelles: [act(63, 'armoire')], boitierRefuse: true }).lignes.slice(2, 4), [
+        { texte: 'Branchement à confirmer : sur une armoire, l\'arrivée porte plus de lignes.', genre: 'alerte' },
+        { texte: 'Arrivées modifiées depuis le devis.', genre: 'info' }]);
+      v.egal('arrivées non lues et à répartir : en alerte', [de.carteElec(neutre({ arrivees: [] })).lignes[0], de.carteElec(neutre({ arrivees: [], murs: 2, repartir: 3 })).lignes[0]],
+        [{ texte: SANS, genre: 'alerte' }, { texte: '3 arrivées pour 2 murs : à répartir dans Élec.', genre: 'alerte' }]);
+      const detail = { section: m.elec.sections[0], elec: m.elec };
+      const avec = de.carteElec(lu, { actuelles: memes, detail });
+      v.egal('carte d\'Élec avec la garde : rappels de la section sans redite, distribution générale du mur', [avec.lignes, avec.generale], [[
+        { texte: 'Arrivées lues : 2 arrivées 32 A tri (transfos 20 kVA).', genre: null }, { texte: 'Branchement à confirmer.', genre: null }],
+        de.lignesGenerale(m.elec, [m.elec.sections[0]])]);
+      const fa = de.carteElec(de.lireDevisElec(faible.murs[0].formulaires['form-elec'].devisElec), { actuelles: [act(32, 'boitier')], detail: { section: faible.elec.sections[0], elec: faible.elec } });
+      v.egal('transfo trop faible : alerte sur la carte d\'Élec', fa.lignes.at(-1), { texte: 'Le transfo de 10 kVA donne 3333 VA par phase, moins que les 5632 W utiles de l\'arrivée 32 A tri.', genre: 'alerte' });
     },
   },
 ];

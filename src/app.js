@@ -14,7 +14,7 @@ import {
   chiffresClesData,
 } from './ecran-data.js';
 import { initialiserCanvas, actualiserRegies, donneesModifiees, resumeOngletCanvas, sourceAffichee, controleAffiche } from './ecran-canvas.js';
-import { initialiserElec, murModifiePourElec, definirDepartElec, definirModeElec, resumeOngletElec, resultatElec, chiffresClesElec } from './ecran-elec.js';
+import { initialiserElec, murModifiePourElec, definirDepartElec, definirModeElec, resumeOngletElec, resultatElec, chiffresClesElec, definirDetailDevisElec } from './ecran-elec.js';
 import {
   initialiserSchema, murModifiePourSchema, dataModifieePourSchema, elecModifiePourSchema, definirModeMur, effacerMontage, actualiserAffichageSchema, revenirAMaConfig,
   cablageRetenu, sortieModifieePourSchema, chaineModifieePourSchema, definirStockageMontage, rechargerMontage, entreesMateriel, dessinPortNovaLCT,
@@ -722,6 +722,14 @@ if (depart.processeurs) {
 }
 // Config imposée changée (étape 18c) : le Schéma revient à « Ma config ».
 initialiserElec(elecModifiePourSchema, { surConfigImposee: () => revenirAMaConfig('elec') });
+// Carte « Lu dans le devis » d'Élec (étape 29, lot 29b) : détail du mur relu dans la garde des devis, par le devis lié à
+// la presta ouverte (`lienDevis`) et le nom proposé du mur ; refaite quand la garde est chargée.
+const detailDevisElec = (nom) => {
+  const presta = prestas.prestaOuverte(etatPrestas);
+  return presta?.lienDevis ? ecranPlanning.detailElec(presta.lienDevis, nom) : null;
+};
+definirDetailDevisElec(detailDevisElec);
+ecranPlanning.pret.then(() => definirDetailDevisElec(detailDevisElec));
 if (depart.dalles) {
   initialiserPoids(courant.bumpers);
   initialiserMur(pourMur(), (etat) => {

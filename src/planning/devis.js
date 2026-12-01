@@ -3,10 +3,12 @@
 // presta. Fonctions pures, hors du calcul du mur (spec de l'étape 25, § 5.5). Déchiffrement du devis envoyé par le robot (lot 25d, § 5.4).
 // Lot 25e1 : lectures gardées sur l'appareil, fraîcheur, devis de chaque journée du planning.
 // Lot 25e2 : titres sans « L= » (F12), murs sans forme, murs du devis pour toute la presta, « Ajouter au parc ».
+// Étape 29 (lot 29a) : électricité lue dans le devis (devis-elec.js), réglée dans Élec à la préparation des murs.
 
 import { dateParis } from './ics.js';
 import { heure, jourMois } from './journees.js';
 import { dimensionner, evaluerToutesMarques, processeurConseille, champsManquants } from '../calculs.js';
+import { elecDuDevis, lignesSectionElec, lignesGenerale, TITRE_GENERALE } from './devis-elec.js';
 
 const sansAccents = (texte) => String(texte ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 // Mots seuls, sans casse, accents ni ponctuation (« SALON FICTIF - Hall 1 » → « salon fictif hall 1 »).
@@ -87,7 +89,7 @@ export const LIBELLES_DOMAINE = {
 };
 // Mots-clés sans accents, par mots entiers, dans l'ordre des domaines (« PAR LED » n'est pas un mur LED).
 const MOTS_CLES = [
-  ['MUR LED', ['mur led', 'murs led', 'ecran led', 'ecrans led', 'led wall', 'dalle', 'dalles', 'demi dalle', 'demi dalles']],
+  ['MUR LED', ['mur led', 'murs led', 'mur leds', 'murs leds', 'ecran led', 'ecrans led', 'led wall', 'dalle', 'dalles', 'demi dalle', 'demi dalles']],
   ['VIDÉO', ['video', 'videos', 'videoprojecteur', 'videoprojection', 'camera', 'cameras', 'moniteur', 'moniteurs', 'watchout', 'modulopi',
     'melangeur', 'mixeur video', 'scaler', 'sdi', 'hdmi', 'media serveur']],
   ['LUMIÈRE', ['lumiere', 'lumieres', 'eclairage', 'lyre', 'lyres', 'projecteur', 'projecteurs', 'par', 'gradateur', 'gradateurs', 'pupitreur',
@@ -104,6 +106,12 @@ function domaineTexte(texte) {
   const m = ` ${mots(texte)} `;
   return MOTS_CLES.find(([, cles]) => cles.some((c) => m.includes(` ${c} `)))?.[0] ?? null;
 }
+
+// Texte qui nomme un mur LED (mots de la liste MUR LED, étape 29 : « LED » seul n'en est pas un).
+const nommeMur = (texte) => {
+  const m = ` ${mots(texte)} `;
+  return MOTS_CLES[0][1].some((c) => m.includes(` ${c} `));
+};
 
 // Poste → domaine par ses mots, AUTRE sinon (ROAD 4H, RESPONSABLE TECHNIQUE, TSL…).
 export const domainePoste = (poste) => domaineTexte(poste) ?? 'AUTRE';
@@ -436,6 +444,12 @@ function metres(m) {
   return { cm: valeur / 100, mm: valeur / 1000, m: valeur }[unite];
 }
 
+// Résolution en pixels (correctif v68) : deux entiers séparés par « x » avec « px », « (px) » ou « pixels » après l'un
+// d'eux (« 384 x 384 pixels », « 3072(px) x 1536(px) », « 1920x1080 px »), ou juste après le mot « résolution »
+// (« Résolution 1920x1080 »), retirée avec ce mot : jamais un multiplicateur ni une dimension, jamais dans le nom du mur.
+const PX = String.raw`\s*(?:\(\s*px\s*\)|px|pixels?)`;
+const RESOLUTION = new RegExp(String.raw`(?:r[eé]solution\s*:?\s*)?(?<![\p{L}\d.,=])(?:\d+${PX}\s*[x×]\s*\d+(?:${PX})?|\d+\s*[x×]\s*\d+${PX}|(?<=r[eé]solution\s*:?\s*)\d+\s*[x×]\s*\d+)(?![\p{L}\d])`, 'giu');
+
 // Paire de dimensions (lot 26c3) : « 8.00 x 4.00m », « 8 x 4 m », « 8,00x4,00m », « 800 x 400cm », « 8m x 4m50 »,
 // « 5 x 3 mètres » ; unité du second nombre obligatoire et finissant le mot (ni « 500 x 500mm », ni « 2 x 3 moteurs ») ;
 // premier nombre jamais collé à une lettre, un chiffre, un point, une virgule ou un « = » (« L=8m x 4m »).
@@ -458,7 +472,7 @@ function paires(texte) {
 // (« 4m ») est lue comme la hauteur, à confirmer (`hauteurAConfirmer`). Paire « 8.00 x 4.00m » (lot 26c3) : après
 // « L= » et « H= », avant la dimension seule, retirée du titre avant le multiplicateur ; plusieurs paires : aucune lue.
 export function lireTitre(titre) {
-  const t = sansAccents(titre).replace(/[[\]]/g, ' ');
+  const t = sansAccents(titre).replace(/[[\]]/g, ' ').replace(RESOLUTION, ' ');
   const trouvees = paires(t);
   const reste = trouvees.length ? t.replace(PAIRE, ' ') : t;
   const multiple = reste.match(MULTIPLE_AVANT) ?? reste.match(MULTIPLE_APRES) ?? reste.match(MULTIPLE_NOM);
@@ -489,7 +503,7 @@ function finNom(texte) {
   return t.replace(/\s+/g, ' ').trim();
 }
 function nomsMurs(titre, n) {
-  const brut = String(titre ?? '').replace(/[[\]]/g, ' ');
+  const brut = String(titre ?? '').replace(/[[\]]/g, ' ').replace(RESOLUTION, ' ');
   const nettoye = (paires(brut).length === 1 ? brut.replace(PAIRE, ' ') : brut)
     .replace(new RegExp(PARENTHESE, 'gi'), ' ')
     .replace(/(?:^|\b)(?:L|Ht|H)\s*=\s*\d+(?:[.,]\d+)?\s*(?:cm|mm|m)?\b/gi, ' ')
@@ -528,7 +542,8 @@ function nomsUniques(groupes) {
 
 // Titre qui ne nomme pas un mur (lot 26d, choix de l'utilisateur) : titre de domaine entre astérisques (« ***VIDEO*** »,
 // quel que soit son contenu), ou titre fait seulement d'une note d'énergie (« [Consommation : 18kw] ») ou d'une rubrique
-// de matériel (« [Accessoires] », « >Câblage : »), mots de liaison compris. Sa section de dalles donne un mur « Mur LED »
+// de matériel (« [Accessoires] », « >Câblage : »), mots de liaison compris, ou d'une résolution en pixels (« Resolution :
+// 384 x 384 pixels », correctif v68). Sa section de dalles donne un mur « Mur LED »
 // sans forme ; le titre d'une autre section n'est jamais repris.
 const TITRE_DOMAINE = /^\s*\*{2,}[\s\S]*\*{2,}\s*$/;
 const VALEUR_ENERGIE = /(?<![a-z0-9.,])\d+(?:[.,]\d+)?\s*(?:kva|kw|watts?|w|amperes?|a)(?![a-z0-9])/g;
@@ -538,7 +553,7 @@ const MOTS_NEUTRES = new Set(['consommation', 'consommations', 'conso', 'consos'
 const MOTS_LIAISON = new Set(['et', 'a', 'de', 'du', 'des', 'd']);
 export function titreNeutre(titre) {
   if (TITRE_DOMAINE.test(String(titre ?? ''))) return true;
-  const sansValeur = sansAccents(titre).replace(VALEUR_ENERGIE, ' ');
+  const sansValeur = sansAccents(titre).replace(RESOLUTION, ' ').replace(VALEUR_ENERGIE, ' ');
   const restants = sansValeur.replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
   const retire = sansValeur !== sansAccents(titre) || restants.some((m) => MOTS_NEUTRES.has(m));
   return retire && restants.every((m) => MOTS_NEUTRES.has(m) || MOTS_LIAISON.has(m));
@@ -658,6 +673,16 @@ export function lignesMontage(montages, { prepares = [] } = {}) {
   });
 }
 
+// Bloc « Électricité lue dans le devis » de la carte (lot 29b, spec § 7), comme `lignesMontage` : lignes de chaque section
+// de mur (`mursDuDevis.elec.sections`), puis la distribution générale repliée (null quand elle n'a rien). `prepares` :
+// murs déjà préparés (presta liée), dont Élec n'est pas relu.
+export function lignesElec(elec, { prepares = [] } = {}) {
+  const deja = new Set(prepares);
+  const sections = (elec?.sections ?? []).flatMap((s) => lignesSectionElec(s, { prepares: deja }));
+  const generale = lignesGenerale(elec);
+  return { sections, generale: generale.length ? { titre: TITRE_GENERALE, lignes: generale } : null };
+}
+
 // ---------------------------------------------------------------------------
 // Processeurs au niveau de la presta
 // ---------------------------------------------------------------------------
@@ -725,7 +750,7 @@ const ficheProposee = (id, fiches) => {
 
 // Murs proposés pour toute une presta du devis (`configurationProposee` de chaque section, murs sans forme compris, noms
 // uniques dans la presta, lot 26e),
-// résumé et alertes de chaque mur, montage de chaque section (`montages`, étape 26), processeurs comparés au niveau de la presta (`processeursPresta`) dans le parc de la
+// résumé et alertes de chaque mur, montage de chaque section (`montages`, étape 26), électricité (`elec` et formulaires d'Élec, étape 29), processeurs comparés au niveau de la presta (`processeursPresta`) dans le parc de la
 // boîte : ses processeurs (tous s'il n'en a aucun), ses références de dalles, ses dalles (fiche du parc, lot 26c1,
 // sauf pour les références de `sansMembre`). Devis refusé au compte, sans mur LED ni processeur : null. `quantites` et
 // `bitsParFamille` : ceux du parc.
@@ -750,6 +775,8 @@ export function mursDuDevis(presta, base, { parc = null, quantites = null, bitsP
   // Noms rendus uniques dans toute la presta avant la lecture des sections (lot 26e).
   const proposees = classe.map((s) => [s, configurationProposee(s, { dalles })]).filter(([, c]) => c);
   const uniques = nomsUniques(proposees.map(([, c]) => ({ noms: [...c.murs, ...c.mursSansForme].map((m) => m.nom), multiple: c.multiplicateur > 1 })));
+  // Électricité de chaque section de mur (étape 29) : form-elec et form-distribution de chacun de ses murs, `elec` pour la carte.
+  const { formulaires: formsElec, elec } = elecDuDevis(classe, proposees.map(([s], i) => ({ section: s, noms: uniques[i] })), { nommeMur });
   for (const [i, [s, c]] of proposees.entries()) {
     const section = modeles(s.lignes);
     const processeur = section.length === 1 ? section[0] : (section.length === 0 && duDevis.length === 1 ? duDevis[0] : null);
@@ -758,8 +785,8 @@ export function mursDuDevis(presta, base, { parc = null, quantites = null, bitsP
     const { montage, indices } = montageDevis(s);
     const formPoids = montage === 'a-confirmer' ? {} : { 'form-poids': { mode: montage } };
     const deLaSection = [...c.murs, ...c.mursSansForme].map((m, j) => ({ ...m, nom: uniques[i][j] }));
-    for (const m of deLaSection) {
-      murs.push({ ...m, formulaires: { ...m.formulaires, ...formData(processeur), ...formPoids } });
+    for (const [j, m] of deLaSection.entries()) {
+      murs.push({ ...m, formulaires: { ...m.formulaires, ...formData(processeur), ...formPoids, ...formsElec[i][j] } });
       resume.push(`${m.nom} : ${forme}`);
     }
     montages.push({ titre: s.titre, murs: deLaSection.map((m) => m.nom), montage, indices });
@@ -789,7 +816,7 @@ export function mursDuDevis(presta, base, { parc = null, quantites = null, bitsP
   const processeurs = duParc.size ? tous.filter((p) => duParc.has(p.id)) : tous;
   // Prêts : chaque mur a sa dalle (une dalle à choisir se choisit d'abord sur la carte, retenue par le parc).
   const pret = murs.length > 0 && murs.every((m) => m.formulaires['form-mur'].dalle);
-  return { murs, resume, alertes, aChoisir, retenues, parMembre, pret, montages, processeurs: processeursPresta(classe, murs, { dalles, processeurs, reglages: { frequenceHz: 60, bits: 8 }, quantites, bitsParFamille }) };
+  return { murs, resume, alertes, aChoisir, retenues, parMembre, pret, montages, elec, processeurs: processeursPresta(classe, murs, { dalles, processeurs, reglages: { frequenceHz: 60, bits: 8 }, quantites, bitsParFamille }) };
 }
 
 // « Ajouter au parc » : dalles (demi-dalles comprises) et processeurs reconnus dans le devis qui manquent au parc de la

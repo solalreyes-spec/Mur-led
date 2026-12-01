@@ -251,3 +251,59 @@ export async function scellerDevis(contenu, { cleEnc, cleMac }, version = 1) {
   const mac = await crypto.subtle.sign('HMAC', kMac, Uint8Array.from([version, ...iv, ...chiffre]));
   return JSON.stringify({ v: version, iv: b64(iv), chiffre: b64(chiffre), mac: b64(mac) });
 }
+
+// Électricité lue dans le devis (étape 29, lot 29a) : écritures relevées sur des devis réels du 30/11/2026 (spec de
+// l'étape 29, § 3), sans leurs noms ni leurs références ; « fictif » ajouté là où le texte réel nommerait un modèle.
+export const LIGNES_ELEC = {
+  transfo: 'Transformateur d\'isolement fictif 20 KVA In / Out P1732A Tetra',
+  transfo10: 'Transformateur d\'isolement fictif 10 KVA In / Out P17 32A Tetra',
+  transfoSansP17: 'Transformateur fictif 20 KVA',
+  transfoUsb: 'Transfo Alimentation 5v 10w USB-C fictif',
+  armoire63: 'Armoire 63AT : Out 63T / 6 x 32 Mono / 2 x 32T / 6 x PC16 ARFICT63',
+  armoire63Soca: 'Armoire 63AT : Out 63T 3 x B6 Soca419 ou Harting / 18 x PC16 diff. / ARFICT63AUTO',
+  armoire32: 'Armoire 32AT : Out 32T / 3 x 32 Mono / 6 PC16 ARFICT32',
+  armoire32Pc1: 'Armoire 32AT : Out 32T / 3 x 32 Mono / 6 PC1 ARFICT32',
+  armoire125: 'Armoire 125AT : Out 125T / 3 x 32m / 4 x 32AT 2 x 63AT/ 6 x PC16 ARFICT125',
+  ar63tet: 'AR63T/03 63tet > 2 x 32tet Champignon',
+  ar32tet: 'AR32T/05 32tet > 1 x 32tet + 12 x PC16',
+  armoireSansType: 'Armoire électrique fictive 63A',
+  housse: 'Housse pour armoire 32 fictive',
+  adaptateur: 'Adapt. P17 32A Tetra Male vers 63TF',
+  kit: 'KIT 32 tétra',
+  cable63: 'Câble P17 63A Tétra - 20m',
+  cable32: 'Câble P17 32A Tétra - 10m',
+  cable2: '2Câble P17 32A Tétra - 20m',
+  cableMono: 'Câble P17 32A Mono - 5m',
+  cableEpanoui: 'Cable P17 63A Tétra > épanoui',
+  cableChevron: 'Cable P17 32A Tétra > 5m',
+  boitierTri: 'Boîtier fictif 32A Tétra vers 6 x PC16',
+  boitierTri4: 'Boitier fictif 32AT vers 4 x PC16',
+  boitierMono: 'Boitier 32A Mono vers 6x PC 16A',
+  boitierMonoColle: 'Boitier 32Mono /01 32m > 3 à 6 PC16 / boitie',
+  alimMono: 'Alimentation 32A mono vers PC16',
+  pieges: ['Boitier de presse 4x4 In / Out fictif', 'Boitier wifi CRMX fictif', 'Boitier splitter Speakon fictif', 'Boitier ceinture Freespeak fictif',
+    'Boitier ceinture 32 canaux fictif', 'Crochet fictif + câble de terre 1m avec pc16 mâle', 'Câble d\'alimentation 1m Powercon fictif',
+    'Câble d\'alimentation SHUKO fictif', 'Amplificateur de puissance 4x250W fictif'],
+  cableTete: 'Cable d\'alimentation 10m powercon vers PC16',
+  groupe: 'Groupe électrogène fictif 100 kVA',
+  powerlock: 'Sortie Powerlock fictive 400A',
+  socapex: 'Multipaire SOCAPEX fictive 6 circuits - 10 m',
+};
+// Presta fictive du lot 29a : un mur avec deux transfos 20 kVA (comme le cas réel du 01/12), une section d'énergie
+// générale, une régie et un éclairage.
+const lElec = (ref, designation, quantite) => ligneDevis(ref, designation, quantite);
+export const DEVIS_ELEC = {
+  idEventsoft: '000000401', nom: 'Soirée fictive électrique', debut: '2026-12-01', fin: '2026-12-01', postes: [{ jour: '01/12', poste: 'TECHNICIEN MUR LED' }],
+  sections: [
+    { titre: 'ECRAN FICTIF L=4m H=2m', lignes: [ligneDevis('URMIII04', DESIGNATIONS_FICTIVES.urm48, '16.0'), lElec('TRF-FICT', LIGNES_ELEC.transfo, '2.0'),
+      lElec('TER-FICT', LIGNES_ELEC.pieges[5], '4.0'), lElec('ALIM-FICT', LIGNES_ELEC.pieges[6], '16.0')] },
+    { titre: 'Energie fictive', lignes: [lElec('AR63-FICT', LIGNES_ELEC.armoire63, '2.0'), lElec('AR63S-FICT', LIGNES_ELEC.armoire63Soca, '2.0'),
+      lElec('ADA-FICT', LIGNES_ELEC.adaptateur, '2.0'), lElec('AR32-FICT', LIGNES_ELEC.armoire32Pc1, '1.0'), lElec('SOC-FICT', LIGNES_ELEC.socapex, '4.0'),
+      lElec('63T-FICT', LIGNES_ELEC.cable63, '4.0'), lElec('32T-FICT', LIGNES_ELEC.cable2, '3.0'), lElec('32M-FICT', LIGNES_ELEC.cableMono, '5.0'),
+      lElec('B32M-FICT', LIGNES_ELEC.boitierMono, '8.0')] },
+    { titre: 'REGIE VIDEO', lignes: [ligneDevis('MCTRL4K', 'Processeur NOVASTAR MCTRL4K', '2.0'), lElec('TRUE-FICT', 'Câble d\'alimentation TrueOne vers PC16A fictif', '1.0')] },
+    { titre: 'ECLAIRAGE', lignes: [lElec('PAR-FICT', 'Projecteur PAR LED fictif', '6.0'), lElec('C32-FICT', 'Câble P17 32A Tétra - 10m pour mur LED fictif', '1.0'),
+      lElec('C16-FICT', 'Câble P17 16A Mono - 5m pour PAR LED fictif', '2.0')] },
+  ],
+  empreintes: { devis: 'empreinte-devis-elec', personnel: 'empreinte-personnel-elec' },
+};

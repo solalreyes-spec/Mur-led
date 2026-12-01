@@ -6,8 +6,8 @@
 // donc aussi, le navigateur installe la nouvelle version d'un bloc (tous les fichiers dans un cache neuf),
 // supprime l'ancien cache et la page propose de recharger.
 
-const VERSION = 66;
-const EMPREINTE = 'f094a4c70ccb223b59aeea6519dfa11fc94a97c6167303d2abca4de7faad846c';
+const VERSION = 69;
+const EMPREINTE = '076e5fa63b51b02311f9654ce0cae0786f6a142611e2d9256b93dfb539edee16';
 const CACHE = `mur-led-v${VERSION}`;
 const FICHIERS = [
   './',
@@ -49,6 +49,7 @@ const FICHIERS = [
   'src/ecran-data.js',
   'src/ecran-depannage.js',
   'src/ecran-arrivees.js',
+  'src/ecran-devis-elec.js',
   'src/ecran-elec.js',
   'src/ecran-forme.js',
   'src/ecran-mire.js',
@@ -96,6 +97,7 @@ const FICHIERS = [
   'src/planning/affichage.js',
   'src/planning/sauvegarde.js',
   'src/planning/devis.js',
+  'src/planning/devis-elec.js',
   'data/dalles.json',
   'data/processeurs.json',
   'data/connectique.json',

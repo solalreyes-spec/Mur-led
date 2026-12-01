@@ -14,6 +14,8 @@
 // « Ton matériel » et « Le reste du devis » ; poste ajouté à « Copier pour Intermittent ».
 // Lot 25e2 : parc de chaque boîte dans les réglages ; sur la carte, murs du devis, processeurs du devis face au conseil,
 // « Ajouter au parc », « Préparer les murs » puis « Ouvrir la presta », écart quand le devis a changé depuis.
+// Étape 29, lot 29b : « Électricité lue dans le devis » sous le montage ; `detailElec` relit dans la garde la section
+// d'un mur préparé pour la carte « Lu dans le devis » d'Élec (mêmes murs et même parc de la boîte que la carte).
 
 import { el, remplacer } from './dom.js';
 import { copier as copierTexte } from './copie.js';
@@ -23,7 +25,7 @@ import {
   reglerParcBoite, parcBoite, nettoyerParcsBoites,
 } from './planning/reglages.js';
 import { lirePlanning, testerConnexion, lectureDue, lireDevis } from './planning/relais.js';
-import { dechiffrerDevis, garderDevis, fraicheurDevis, choisirPresta, devisVu, mursDuDevis, ajoutsParc, lignesMontage } from './planning/devis.js';
+import { dechiffrerDevis, garderDevis, fraicheurDevis, choisirPresta, devisVu, mursDuDevis, ajoutsParc, lignesMontage, lignesElec } from './planning/devis.js';
 import { vueListe, vueMois, vueTotaux, etatBoites } from './planning/affichage.js';
 import { marquerVu, nombreNouvelles, saisirJournee, confirmerAlerteSaisie } from './planning/journees.js';
 import { exporterPlanning, lireExportPlanning, importerPlanning, nomFichierPlanning } from './planning/sauvegarde.js';
@@ -437,15 +439,20 @@ export function monterPlanning(racine, {
 
   // Murs du devis (lot 25e2) : murs proposés, processeurs du devis face au conseil, « Ajouter au parc » de la boîte,
   // « Préparer les murs » (rien n'est créé sans appui) ou « Ouvrir la presta », écart quand le devis a changé depuis.
+  // Murs du devis d'une presta gardée, dans le parc de sa boîte (carte du planning et détail d'Élec).
+  function mursDe(boite, presta, b) {
+    const parcId = parcBoite(etat.reglages, boite, (b.parcs ?? []).map((x) => x.id));
+    const parc = parcId ? b.parcs.find((x) => x.id === parcId) : null;
+    const contexte = parcId ? b.contexteParc?.(parcId) ?? {} : {};
+    const sansMembre = sansMembreDe(boite);
+    return { parcId, parc, sansMembre, m: mursDuDevis(presta, b, { parc, quantites: contexte.quantites ?? null, bitsParFamille: contexte.bitsParFamille ?? {}, sansMembre }) };
+  }
+
   function blocMurs(c, d) {
     const b = base();
     const presta = etat.devis?.boites?.[d.boite]?.prestas?.[d.idEventsoft];
     if (!b || !presta || d.nonAutorise) return null;
-    const parcId = parcBoite(etat.reglages, d.boite, (b.parcs ?? []).map((x) => x.id));
-    const parc = parcId ? b.parcs.find((x) => x.id === parcId) : null;
-    const contexte = parcId ? b.contexteParc?.(parcId) ?? {} : {};
-    const sansMembre = sansMembreDe(d.boite);
-    const m = mursDuDevis(presta, b, { parc, quantites: contexte.quantites ?? null, bitsParFamille: contexte.bitsParFamille ?? {}, sansMembre });
+    const { parcId, parc, sansMembre, m } = mursDe(d.boite, presta, b);
     const ajoutBrut = parc ? ajoutsParc(presta, b, parc, { sansMembre }) : null;
     // Dalle à choisir (lot 25e3) : sous « Murs du devis », plus dans « Ajouter au parc ».
     const ajout = ajoutBrut && (ajoutBrut.dalles.length || ajoutBrut.processeurs.length) ? ajoutBrut : null;
@@ -482,6 +489,7 @@ export function monterPlanning(racine, {
       m?.murs.length ? el('p', { class: 'pl-murs-titre' }, m.murs.length > 1 ? `Murs du devis (${m.murs.length})` : 'Mur du devis') : null,
       m?.murs.length ? el('ul', { class: 'pl-murs-liste' }, ...m.resume.map((t) => el('li', {}, t))) : null,
       montage(m, lie, noms),
+      electricite(m, lie, noms, c),
       ...(m?.alertes ?? []).map((t) => el('p', { class: 'pl-devis-alerte' }, t)),
       parc ? null : choixParc(c, d, b.parcs ?? []),
       ...choixDalles(c, parc, m?.aChoisir ?? []),
@@ -501,6 +509,26 @@ export function monterPlanning(racine, {
     const prepares = lie ? noms.filter((n) => !lie.manquants.includes(n)) : [];
     return el('div', { class: 'pl-montage' }, el('p', { class: 'pl-murs-titre' }, 'Montage lu dans le devis'),
       ...lignesMontage(m.montages, { prepares }).map((l) => el('p', { class: `pl-montage-ligne${l.alerte ? ' pl-devis-alerte' : ''}` }, l.texte)));
+  }
+
+  // Électricité lue dans le devis (étape 29, lot 29b) : une ligne par section de mur (alertes en `--alerte`), puis la
+  // distribution générale repliée, fermée la première fois (repli gardé jusqu'à la fermeture de l'appli, comme les blocs
+  // du devis) ; murs déjà préparés d'une presta liée : « vérifie Élec ».
+  function electricite(m, lie, noms, c) {
+    if (!m?.elec?.sections?.length) return null;
+    const prepares = lie ? noms.filter((n) => !lie.manquants.includes(n)) : [];
+    const l = lignesElec(m.elec, { prepares });
+    let generale = null;
+    if (l.generale) {
+      const cle = `${c.cle}|pl-elec-generale`;
+      generale = el('details', { class: 'pl-devis-bloc pl-elec-generale', open: etat.devisOuverts.has(cle) ? '' : null },
+        el('summary', {}, l.generale.titre),
+        el('ul', {}, ...l.generale.lignes.map((x) => el('li', { class: x.alerte ? 'pl-devis-alerte' : null }, x.texte))));
+      generale.addEventListener('toggle', () => (generale.open ? etat.devisOuverts.add(cle) : etat.devisOuverts.delete(cle)));
+    }
+    return el('div', { class: 'pl-elec' }, el('p', { class: 'pl-murs-titre' }, 'Électricité lue dans le devis'),
+      ...l.sections.map((x) => el('p', { class: `pl-elec-ligne${x.alerte ? ' pl-devis-alerte' : ''}` }, x.texte)),
+      generale);
   }
 
   // Parc de la boîte choisi sur la carte quand elle n'en a pas (lot 25e4), gardé dans les réglages du planning comme le
@@ -840,10 +868,25 @@ export function monterPlanning(racine, {
     await lectureAuto();
   })();
 
+  let cacheElec = null;
   return {
     pret,
     calme,
     lectureAuto,
+    // Carte « Lu dans le devis » d'Élec (lot 29b) : section du mur `nom` (nom proposé, gardé dans devisElec) du devis lié
+    // `lien` ({ boite, idEventsoft }) et électricité de toute la presta, relues dans la garde ; null sans garde, sans
+    // base, ou quand aucune section ne porte ce nom.
+    detailElec: (lien, nom) => {
+      const presta = lien ? etat.devis?.boites?.[lien.boite]?.prestas?.[lien.idEventsoft] : null;
+      const b = base();
+      if (!presta || !b || !nom) return null;
+      // Refait à chaque calcul d'Élec : murs du devis gardés tant que la presta lue, la base et le parc ne changent pas.
+      const cle = JSON.stringify([lien.boite, lien.idEventsoft, presta.lueLe, presta.empreintes?.devis ?? null, parcBoite(etat.reglages, lien.boite, (b.parcs ?? []).map((x) => x.id)), sansMembreDe(lien.boite)]);
+      if (cacheElec?.presta !== presta || cacheElec.base !== b || cacheElec.cle !== cle) cacheElec = { presta, base: b, cle, m: mursDe(lien.boite, presta, b).m };
+      const { m } = cacheElec;
+      const section = m?.elec?.sections.find((s) => s.murs.includes(nom));
+      return section ? { section, elec: m.elec } : null;
+    },
     // Base de l'appli chargée ou changée (parcs, fiches) : choix du parc des boîtes et murs des devis refaits.
     rafraichirBase: async () => {
       await pret;

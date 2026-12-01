@@ -11,6 +11,8 @@ import { resumeElec, lignesParZone, lignesDistribution, texteLongueurCable } fro
 import { carteSaisieArrivee, sectionArrivees, versArrivee, nouvelleSaisieArrivee } from './ecran-arrivees.js';
 import { chiffresElec } from './reponse.js';
 import { monterReglages } from './reglages.js';
+import { carteDevisElec, arriveesActuelles, boitierRefuse } from './ecran-devis-elec.js';
+import { lireDevisElec } from './planning/devis-elec.js';
 
 const formulaire = document.getElementById('form-elec');
 const zone = document.getElementById('resultats-elec');
@@ -32,6 +34,9 @@ let departElec = 'haut-gauche';
 let margeMou = MARGE_MOU_DEFAUT;
 let modeMur = 'accroche';
 let publier = () => {};
+// Carte « Lu dans le devis » (étape 29, lot 29b) : détail de la section du mur relu dans la garde des devis, donné par
+// app.js (`definirDetailDevisElec`) ; null sans garde.
+let detailDevis = () => null;
 
 const alerte = (texte, genre = '') => el('div', { class: `alerte ${genre}`.trim() }, texte);
 const pluriel = (n, singulier, plurielForme) => `${nombre(n)} ${n > 1 ? plurielForme : singulier}`;
@@ -365,6 +370,19 @@ function calculer() {
   redessinerArrivees = true;
   const saisies = saisiesArrivees();
   const plusieurs = saisies.length > 0 || e.branchement1 === 'boitier';
+  // Mur préparé depuis un devis (étape 29) : sa carte en tête des résultats, même quand le calcul ne passe pas.
+  const devisElec = lireDevisElec(formulaire.elements.devisElec?.value);
+  const carteDevis = (r = null, repartition = null) => {
+    if (!devisElec) return null;
+    const dalleMur = etatMur?.dalle;
+    const m = etatMur?.mur;
+    const moyenneW = r && m && !m.mixte && !(m.dalles?.demi > 0) && dalleMur?.pMoyW > 0 ? m.dalles.total * dalleMur.pMoyW : null;
+    return carteDevisElec(devisElec, {
+      detail: detailDevis(devisElec.nom ?? null),
+      actuelles: arriveesActuelles({ type: e.type, intensiteA: e.reglages.arrivee.intensiteA, branchement: e.branchement1 }, saisies),
+      pMaxW: r?.puissanceTotaleW ?? null, moyenneW, boitierRefuse: boitierRefuse(repartition),
+    });
+  };
   document.getElementById('legende-arrivee').textContent = saisies.length ? 'Arrivée 1' : 'Arrivée';
   document.querySelector('label[for="distance-armoire"]').textContent = plusieurs
     ? 'Distance de l\'arrivée 1 au mur (m), facultatif : au-delà de 10 m, boîtiers 32 A tri près du mur'
@@ -380,7 +398,7 @@ function calculer() {
   remplacer(zoneSuite);
   if (!etatMur) return;
   if (!etatMur.mur) {
-    remplacer(zone, alerte('Le mur n\'est pas valide : corrige-le dans l\'onglet Mur.', 'alerte-erreur'));
+    remplacer(zone, carteDevis(), alerte('Le mur n\'est pas valide : corrige-le dans l\'onglet Mur.', 'alerte-erreur'));
     return;
   }
   const { dalle, mur } = etatMur;
@@ -396,7 +414,7 @@ function calculer() {
       ], { departA: e.reglages.departA, puissanceUtileW: e.reglages.puissanceUtileW });
     } catch (erreur) {
       if (!(erreur instanceof ErreurSaisie)) throw erreur;
-      remplacer(zone, alerte(erreur.message, 'alerte-erreur'));
+      remplacer(zone, carteDevis(), alerte(erreur.message, 'alerte-erreur'));
       return;
     }
   }
@@ -406,7 +424,7 @@ function calculer() {
     r = electricite(mur, dalle, arrivees ? { ...e.reglages, arrivee: arriveeDeCalcul(arrivees) } : e.reglages);
   } catch (erreur) {
     if (!(erreur instanceof ErreurSaisie)) throw erreur;
-    remplacer(zone, alerte(erreur.message, 'alerte-erreur'));
+    remplacer(zone, carteDevis(), alerte(erreur.message, 'alerte-erreur'));
     return;
   }
 
@@ -482,6 +500,7 @@ function calculer() {
     barreCharge(ligneMaxW / r.ligne.theoriqueW, { seuilRefus: r.ligne.utileW / r.ligne.theoriqueW }),
     impose ? el('p', { class: 'conseil-impose' }, impose.resume.texteConseil) : null);
   remplacer(zone,
+    carteDevis(r, repartition),
     recap,
     alerte('Résultats indicatifs : l\'électricité est validée par l\'électricien.', 'alerte-info'),
     r.lignes.auPlusJuste.ecart ? alerte(r.lignes.auPlusJuste.ecart, 'alerte-info') : null,
@@ -564,6 +583,19 @@ export function initialiserElec(rappel = () => {}, { surConfigImposee = () => {}
   });
   blocReglages = monterReglages(document.getElementById('reglages-elec'), { onglet: 'elec' });
   preparerArrivee(lireFormulaire().type);
+}
+
+// Détail du devis d'un mur préparé (étape 29, lot 29b) : `detail(nom)` rend la section du mur relue dans la garde des
+// devis, ou null ; la carte « Lu dans le devis » est refaite.
+export function definirDetailDevisElec(detail) {
+  detailDevis = (nom) => {
+    try {
+      return detail(nom) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  mettreAJour();
 }
 
 // Appelé par l'onglet Mur après chaque calcul.

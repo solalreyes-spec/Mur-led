@@ -15,7 +15,7 @@ import { el } from '../src/dom.js';
 import * as exportImage from '../src/export.js';
 import {
   MAINTENANT_FICTIF, ADRESSE_FICTIVE, JETON_FICTIF, JETON_APPLE_FICTIF, relaisFictif, EVENEMENTS_A, calendrier, LECTURE_DEVIS, scellerDevis,
-  DEVIS_SALON, DEVIS_CONGRES, DESIGNATIONS_FICTIVES,
+  DEVIS_SALON, DEVIS_CONGRES, DESIGNATIONS_FICTIVES, DEVIS_ELEC,
 } from './planning-fictif.js';
 
 const DALLE_192 = { id: 'fictive-192', nom: 'Dalle 500 mm, 192 px', fictive: true, largeurMm: 500, hauteurMm: 500, pxH: 192, pxV: 192 };
@@ -7369,7 +7369,7 @@ export const NAVIGATEUR = [
         famille: 'electricite',
         apres: 'ma-config-elec',
         champs: ['departA', 'tensionV', 'marge', 'puissanceUtileW', 'courbe'],
-        horsBloc: ['typeArrivee', 'arriveeA', 'arriveeLibre', 'branchement1', 'autresArrivees', 'arriveesLignes', 'lignesImposees'],
+        horsBloc: ['typeArrivee', 'arriveeA', 'arriveeLibre', 'branchement1', 'autresArrivees', 'arriveesLignes', 'devisElec', 'lignesImposees'],
         ligne: 'départs 16 A · 220 V · marge 80 %',
         lu: 'Réglages, départs 16 A, 220 V, marge 80 %',
         invalide: { champ: 'puissanceUtileW', texte: 'trois', alerte: 'puissance utile illisible', correct: '3000' },
@@ -7788,6 +7788,153 @@ export const NAVIGATEUR = [
       }
     },
   },
+  {
+    id: 'N152',
+    titre: 'Écran Planning, devis (étape 29, lot 29b, spec § 7) : bloc « Électricité lue dans le devis » sous « Montage lu dans le devis », une ligne par section de mur (arrivées et branchement à confirmer, arrivées non lues en alerte), distribution générale repliée et fermée (matériel, ligne utile, lignes qui nomment le mur ailleurs) ; presta déjà préparée : « vérifie Élec » ; détail d\'un mur relu dans la garde par detailElec (nom proposé du mur)',
+    etape: '29b',
+    async verifier(v, contexte) {
+      const module = await importerSiPresent('../src/ecran-planning.js');
+      v.vrai('src/ecran-planning.js chargé', Boolean(module?.monterPlanning));
+      if (!module?.monterPlanning) return;
+      const vec = await (await fetch(new URL('./vecteur-chiffrement.json', import.meta.url), { cache: 'no-store' })).json();
+      const memoire = new Map([['planning-reglages', { relais: ADRESSE_FICTIVE, jeton: JETON_FICTIF, jetonApple: null, cleDevis: vec.cle, boites: [{ id: 'boite-a', parc: 'parc-test' }] }]]);
+      const stockage = { lire: async (cle) => structuredClone(memoire.get(cle) ?? null), ecrire: async (cle, val) => { memoire.set(cle, structuredClone(val)); return true; } };
+      const sansElec = { titre: 'ECRAN SANS L=2m H=1m', lignes: [{ ref: 'URMIII04', designation: DESIGNATIONS_FICTIVES.urm48, quantite: '8.0', composant: false }] };
+      const devis = { ...DEVIS_CONGRES, sections: [...DEVIS_ELEC.sections, sansElec] };
+      const enveloppe = await scellerDevis({ ...LECTURE_DEVIS, boites: [{ id: 'boite-a', prestas: [DEVIS_SALON, devis] }] }, vec);
+      const relais = relaisFictif({ devis: () => enveloppe });
+      const d = contexte.dalles;
+      const p = contexte.processeurs;
+      const base = () => ({
+        dalles: d.dalles.map((f) => calculs.resoudreFiche(f, d.sources)), processeurs: p.processeurs.map((f) => calculs.resoudreFiche(f, p.sources)),
+        parcs: [{ id: 'parc-test', nom: 'Parc test', membres: [], references: {} }], contexteParc: () => ({ quantites: {}, bitsParFamille: {} }),
+      });
+      let lie = null;
+      const actions = { lien: () => lie, preparer: async () => {}, ouvrir: async () => {}, vu: async () => {} };
+      const racine = el('div', { style: 'position:absolute;left:-10000px;top:0;width:375px' });
+      document.body.append(racine);
+      const carte = () => [...racine.querySelectorAll('.pl-carte')].find((c) => c.dataset.cle?.startsWith('boite-a|') && c.dataset.cle.endsWith('|2026-11-16'));
+      const lignes = (c) => [...(c?.querySelectorAll('.pl-elec > .pl-elec-ligne') ?? [])].map((x) => [texteDe(x), x.classList.contains('pl-devis-alerte')]);
+      try {
+        const ecran = module.monterPlanning(racine, {
+          stockage, fetch: (url, o) => relais.fetch(url, o), maintenant: () => MAINTENANT_FICTIF, enLigne: () => true, surNouvelles: () => {}, base, actions,
+        });
+        await ecran.pret;
+        await ecran.calme();
+        let c = carte();
+        const bloc = c?.querySelector('.pl-elec');
+        v.vrai('bloc juste après « Montage lu dans le devis »', c?.querySelector('.pl-montage')?.nextElementSibling === bloc && Boolean(bloc));
+        v.egal('titre du bloc', texteDe(bloc?.querySelector('.pl-murs-titre')), 'Électricité lue dans le devis');
+        v.egal('une ligne par section de mur, arrivées non lues en alerte', lignes(c), [
+          ['ECRAN FICTIF L=4m H=2m : 2 arrivées 32 A tri (transfos 20 kVA), branchement à confirmer.', false],
+          ['ECRAN SANS L=2m H=1m : Arrivées non lues dans le devis : demande-les au chef de projet.', true]]);
+        const generale = bloc?.querySelector('details.pl-elec-generale');
+        v.egal('distribution générale repliée et fermée', [Boolean(generale), generale?.open, texteDe(generale?.querySelector('summary'))],
+          [true, false, 'Distribution générale du devis (partagée avec les autres métiers, rien de réglé)']);
+        const li = [...(generale?.querySelectorAll('li') ?? [])].map(texteDe);
+        v.egal('matériel, ligne utile et ligne qui nomme le mur ailleurs', [li.length, li[0], li.at(-2), li.at(-1)], [13, '2 armoires 63 A tri (2 sorties P17 32 A tri, 6 prises 16 A chacune).',
+          'Le devis prévoit 5 sorties P17 32 A tri sur ses armoires (2 armoires 63 A tri, 1 armoire 32 A tri) pour les 2 arrivées du mur.',
+          'Pour le mur, ailleurs dans le devis : 1 × Câble P17 32A Tétra - 10m pour mur LED fictif (ECLAIRAGE), à répartir entre les murs.']);
+        const lien = { boite: 'boite-a', idEventsoft: DEVIS_CONGRES.idEventsoft };
+        const detail = ecran.detailElec?.(lien, 'ECRAN FICTIF');
+        v.egal('detailElec : section du mur relue dans la garde par son nom proposé', [detail?.section?.titre, detail?.section?.arrivees.length, detail?.elec?.generale.lignes.length],
+          ['ECRAN FICTIF L=4m H=2m', 2, 11]);
+        v.egal('detailElec : mur inconnu, devis absent de la garde : null', [ecran.detailElec?.(lien, 'Autre mur'), ecran.detailElec?.({ boite: 'boite-a', idEventsoft: '999' }, 'ECRAN FICTIF'),
+          ecran.detailElec?.(null, 'ECRAN FICTIF')], [null, null, null]);
+        lie = { prestaId: 'p-fictive', nom: 'Presta fictive', ecart: false, manquants: ['ECRAN SANS'], murOuvrir: null };
+        await ecran.ouvrir();
+        await ecran.calme();
+        c = carte();
+        v.egal('presta déjà préparée : « vérifie Élec » sur la section préparée', lignes(c)[0][0],
+          'ECRAN FICTIF L=4m H=2m : 2 arrivées 32 A tri (transfos 20 kVA), branchement à confirmer ; mur déjà préparé, vérifie Élec.');
+      } finally {
+        racine.remove();
+      }
+    },
+  },
+  {
+    id: 'N153',
+    titre: 'Onglet Élec (étape 29, lot 29b, spec § 7) : carte « Lu dans le devis » (src/ecran-devis-elec.js) : titre, arrivées lues et branchement à confirmer, alertes en alerte, « arrivées modifiées depuis le devis » en information, distribution générale repliée depuis la garde ; sans garde : « détail du devis absent de cet appareil » ; mur sans devisElec : pas de carte ; arrivées d\'Élec lues pour la comparaison ; boîtier refusé par la répartition',
+    etape: '29b',
+    async verifier(v, contexte) {
+      const module = await importerSiPresent('../src/ecran-devis-elec.js');
+      const dv = await importerSiPresent('../src/planning/devis.js');
+      const de = await importerSiPresent('../src/planning/devis-elec.js');
+      v.vrai('src/ecran-devis-elec.js chargé', Boolean(module?.carteDevisElec && module?.arriveesActuelles && module?.boitierRefuse));
+      if (!module?.carteDevisElec || !dv || !de?.lireDevisElec) return;
+      const d = contexte.dalles;
+      const base = { dalles: d.dalles.map((f) => calculs.resoudreFiche(f, d.sources)), processeurs: contexte.processeurs.processeurs.map((f) => calculs.resoudreFiche(f, contexte.processeurs.sources)) };
+      const m = dv.mursDuDevis(DEVIS_ELEC, base, {});
+      const lu = de.lireDevisElec(m.murs[0].formulaires['form-elec'].devisElec);
+      const page = new DOMParser().parseFromString(await (await fetch('index.html', { cache: 'no-store' })).text(), 'text/html');
+      v.vrai('champ caché devisElec toujours dans form-elec', Boolean(page.querySelector('#form-elec input[type="hidden"][name="devisElec"]')));
+      v.egal('mur sans devisElec : pas de carte', [module.carteDevisElec(null), module.carteDevisElec(de.lireDevisElec(''))], [null, null]);
+      const memes = [{ type: 'tri', intensiteA: 32, branchement: 'boitier' }, { type: 'tri', intensiteA: 32, branchement: 'boitier' }];
+      const carte = module.carteDevisElec({ ...lu, puissanceW: 18000 }, { actuelles: [{ type: 'tri', intensiteA: 63, branchement: 'armoire' }], pMaxW: 21100, detail: { section: m.elec.sections[0], elec: m.elec } });
+      v.egal('carte en section de résultats, titre « Lu dans le devis »', [carte?.tagName, carte?.classList.contains('bloc-resultats'), carte?.classList.contains('devis-elec'), texteDe(carte?.querySelector('h3'))],
+        ['SECTION', true, true, 'Lu dans le devis']);
+      const lignes = [...(carte?.querySelectorAll(':scope > p, :scope > .alerte') ?? [])].map((x) => [texteDe(x), x.classList.contains('alerte-info') ? 'info' : (x.classList.contains('alerte') ? 'alerte' : (x.classList.contains('note') ? 'aide' : null))]);
+      v.egal('arrivées lues, branchement à confirmer, modifiées en information, puissance en alerte', lignes, [
+        ['Arrivées lues : 2 arrivées 32 A tri (transfos 20 kVA).', null], ['Branchement à confirmer.', null], ['Arrivées modifiées depuis le devis.', 'info'],
+        ['Le devis annonce 18 kW ; le mur demande 21,1 kW en P max (calcul de l\'appli). Le devis compte peut-être une consommation moyenne.', 'alerte']]);
+      const generale = carte?.querySelector('details.devis-elec-generale');
+      v.egal('distribution générale repliée, fermée, avec la ligne utile du mur', [generale?.open, texteDe(generale?.querySelector('summary')), [...(generale?.querySelectorAll('li') ?? [])].length,
+        texteDe(generale?.querySelector('li:last-child'))], [false, 'Distribution générale du devis (partagée avec les autres métiers, rien de réglé)', 13,
+        'Pour le mur, ailleurs dans le devis : 1 × Câble P17 32A Tétra - 10m pour mur LED fictif (ECLAIRAGE).']);
+      const seule = module.carteDevisElec(lu, { actuelles: memes });
+      v.egal('sans garde : valeurs neutres, détail absent de cet appareil, pas de distribution générale',
+        [texteDe(seule?.querySelector(':scope > p.note')), Boolean(seule?.querySelector('details')), seule?.querySelectorAll('.alerte').length], ['Détail du devis absent de cet appareil.', false, 0]);
+      v.egal('arrivées d\'Élec lues pour la comparaison (arrivée 1 et cartes)', module.arriveesActuelles({ type: 'tri', intensiteA: 32, branchement: 'boitier' },
+        [{ id: 'arr-2', type: 'tri', intensite: 'libre', libre: '95', branchement: 'boitier', distance: '30', prises16: '', sortiesP17: '' }, { id: 'arr-3', type: 'mono', intensite: '32', libre: '', branchement: 'boitier', distance: '', prises16: '', sortiesP17: '' }]),
+        [{ type: 'tri', intensiteA: 32, branchement: 'boitier' }, { type: 'tri', intensiteA: 95, branchement: 'armoire' }, { type: 'mono', intensiteA: 32, branchement: 'armoire' }]);
+      const repartir = (dalles, liste, reglages = {}) => {
+        const arrivees = calculs.lireArrivees(liste, reglages);
+        const mur = calculs.mur(DALLE_CAS_13, ...dalles);
+        const elec = calculs.electricite(mur, DALLE_CAS_13, { ...reglages, arrivee: calculs.arriveeDeCalcul(arrivees), depart: 'bas-gauche' });
+        const t = calculs.cablageElec(mur, DALLE_CAS_13, elec, { depart: 'bas-gauche' });
+        return calculs.repartirArrivees(t.variantes.find((x) => x.mode === t.conseil), elec, arrivees);
+      };
+      const boitier = { type: 'tri', intensiteA: 32, branchement: 'boitier' };
+      v.egal('boîtier refusé : départs au-delà de 16 A, plus de lignes que de prises ; petit mur sur un boîtier : non', [
+        module.boitierRefuse(repartir([8, 2], [{ type: 'tri', intensiteA: 63 }, boitier], { departA: 20 })),
+        module.boitierRefuse(repartir([48, 6], [boitier])),
+        module.boitierRefuse(repartir([4, 2], [boitier])), module.boitierRefuse(null)], [true, true, false, false]);
+    },
+  },
+  {
+    id: 'N154',
+    titre: 'Carte « Lu dans le devis » d\'Élec à 375 px (lot 29b) : rien ne dépasse, résumé du repli de 48 px, en sombre et en mode rouge (le bloc du planning : verif-planning et contrôle mobile)',
+    etape: '29b',
+    async verifier(v, contexte) {
+      const module = await importerSiPresent('../src/ecran-devis-elec.js');
+      const dv = await importerSiPresent('../src/planning/devis.js');
+      const de = await importerSiPresent('../src/planning/devis-elec.js');
+      if (!module?.carteDevisElec || !de?.lireDevisElec) { v.vrai('src/ecran-devis-elec.js', false); return; }
+      const d = contexte.dalles;
+      const m = dv.mursDuDevis(DEVIS_ELEC, { dalles: d.dalles.map((f) => calculs.resoudreFiche(f, d.sources)), processeurs: [] }, {});
+      const lu = de.lireDevisElec(m.murs[0].formulaires['form-elec'].devisElec);
+      const retirer = await chargerStylesLook();
+      const racine = el('div', { style: 'position:absolute;left:-10000px;top:0;width:375px;padding:0 16px;box-sizing:border-box', 'data-famille': 'electricite' });
+      document.body.append(racine);
+      try {
+        for (const mode of ['sombre', 'rouge']) {
+          if (mode === 'rouge') document.documentElement.dataset.mode = 'rouge';
+          const carte = module.carteDevisElec({ ...lu, puissanceW: 18000 }, { actuelles: [], pMaxW: 21100, boitierRefuse: true, detail: { section: m.elec.sections[0], elec: m.elec } });
+          racine.replaceChildren(carte);
+          carte.querySelector('details').open = true;
+          const cadre = racine.getBoundingClientRect();
+          const trop = [...racine.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().width > 0 && x.getBoundingClientRect().right > cadre.right + 1);
+          v.egal(`${mode} : rien ne dépasse 375 px`, trop.map((x) => x.tagName), []);
+          const resume = carte.querySelector('summary').getBoundingClientRect().height;
+          v.vrai(`${mode} : résumé du repli de 48 px au moins (${resume})`, resume >= 47.5);
+        }
+      } finally {
+        delete document.documentElement.dataset.mode;
+        racine.remove();
+        retirer();
+      }
+    },
+  },
 ];
 
 // Bloc « Réglages » (étape 28, lot 28b) : saisies gardées des trois formulaires relevées en v64, avant le lot (nom et valeur
@@ -7798,7 +7945,7 @@ const SAISIES_V64 = {
     ['reseauManageable', false], ['reseau10G', false], ['fibreMode', ''], ['fibreConnecteur', 'PC'], ['cuivreCategorie', ''], ['cuivreLongueurM', ''],
     ['switchMegapixel', 'netgear-m4250-msm4214x'], ['lien25G', false], ['mode20G', false], ['cartesPro', false], ['modeOptique', false], ['carteSortie', 'auto'],
     ['portsImposes', ''], ['fibreImposee', false], ['paireFibre', 'novastar-cvt310']],
-  'form-elec': [['typeArrivee', 'tri'], ['arriveeA', ''], ['arriveeLibre', ''], ['branchement1', 'armoire'], ['autresArrivees', ''], ['arriveesLignes', ''], ['departA', '16'],
+  'form-elec': [['typeArrivee', 'tri'], ['arriveeA', ''], ['arriveeLibre', ''], ['branchement1', 'armoire'], ['autresArrivees', ''], ['arriveesLignes', ''], ['devisElec', ''], ['departA', '16'],
     ['tensionV', '220'], ['marge', '0.8'], ['puissanceUtileW', ''], ['courbe', ''], ['lignesImposees', '']],
   'form-source': [['sortie', ''], ['largeurPx', '3840'], ['hauteurPx', '2160'], ['frequenceHz', '60'], ['bits', '8'], ['liaison', ''], ['sourceAppareil', ''], ['longueurM', ''],
     ['latenceSource', ''], ['espace', 'RGB'], ['plage', 'Full'], ['regie', ''], ['multiviewer', false], ['programSeul', false], ['couchesParSortie', '1'], ['nbConvertisseurs', '0'],
